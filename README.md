@@ -8,6 +8,10 @@ of the same code that works on disk images and raw disks.
 below, but it has not yet met a disk damaged by real life. If the data
 matters: rescue first, repair second.
 
+## Download
+
+**[Latest build (prototype)](https://github.com/ChuckyGang/DiskRepair/releases/tag/proto)** — including the executable, a bootable ADF, a native Linux CLI binary, and the Linux GUI binary. Click **Assets** on that page to see the downloadable files.
+
 ## What it does
 
 | | OFS / FFS (DOS\0 - DOS\5) | PFS3 | SFS |
