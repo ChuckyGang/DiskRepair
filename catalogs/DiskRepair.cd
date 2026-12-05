@@ -566,3 +566,25 @@ Dir_%lu
 MSG_S_SFS2
 This version of SFS (SFS\\2) is not supported for rescue yet.
 ;
+;
+; --- partitions the system did not mount ---------------------------------
+; Button, same width as the others in its row.
+MSG_BTN_DISKS
+All disks
+;
+; Status line while the disks are read: device name, unit number.
+MSG_GUI_SCANNING
+Reading the partition table of %s unit %lu...
+;
+; Volume column of the partition list, at most 14 characters.
+MSG_GUI_NOT_MOUNTED
+not mounted
+;
+MSG_GUI_SELECT_DISKS
+Partitions of all disks. Select one, then Check.
+;
+MSG_CLI_NOT_MOUNTED_SUFFIX
+ (not mounted)
+;
+MSG_CLI_NEED_DEVICE
+UNIT needs DEVICE, as in DEVICE=scsi.device UNIT=0.\n

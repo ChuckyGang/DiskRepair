@@ -184,6 +184,12 @@ void Volume_EnumerateMounted(struct VolumeList *vl)
     memset(vl, 0, sizeof(*vl));
 }
 
+void Volume_EnumerateAllDisks(struct VolumeList *vl, VolumeScanCB cb, void *ud)
+{
+    (void)cb; (void)ud;
+    memset(vl, 0, sizeof(*vl));
+}
+
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -208,48 +214,23 @@ static BOOL block_checksum_ok(const UBYTE *b, ULONG summed_longs)
     return sum == 0;
 }
 
-BOOL Volume_EnumerateImage(struct BlockDev *bd, struct VolumeList *vl,
-                           char *err, ULONG errlen)
+/* First block (0..RDB_LOCATION_LIMIT-1) holding a valid RigidDiskBlock,
+ * left in buf; 0xFFFFFFFF when there is none. */
+static ULONG find_rdb(struct BlockDev *bd, UBYTE *buf)
 {
-    UBYTE *buf;
-    ULONG  i, rdb_blk = 0xFFFFFFFFUL, part, guard = 0;
-
-    memset(vl, 0, sizeof(*vl));
-    if (err && errlen) err[0] = '\0';
-
-    buf = (UBYTE *)AllocVec(bd->block_size, MEMF_PUBLIC | MEMF_CLEAR);
-    if (!buf) { if (err) strncpy(err, "out of memory", errlen - 1); return FALSE; }
-
+    ULONG i;
     for (i = 0; i < RDB_LOCATION_LIMIT; i++) {
         if (!BlockDev_ReadBlocks(bd, i, 1, buf)) break;
-        if (bel(buf, 0) == ID_RDSK && block_checksum_ok(buf, bel(buf, 1))) { rdb_blk = i; break; }
+        if (bel(buf, 0) == ID_RDSK && block_checksum_ok(buf, bel(buf, 1))) return i;
     }
+    return 0xFFFFFFFFUL;
+}
 
-    if (rdb_blk == 0xFFFFFFFFUL) {
-        /* No RDB: treat the whole image as one partition, 512-byte blocks,
-         * FFS-style two reserved blocks, type from the boot block. */
-        struct VolumeInfo *v = &vl->v[0];
-        if (!BlockDev_ReadBlocks(bd, 0, 1, buf)) {
-            if (err) strncpy(err, "cannot read block 0", errlen - 1);
-            FreeVec(buf); return FALSE;
-        }
-        memset(v, 0, sizeof(*v));
-        strncpy(v->dosname, "IMAGE", sizeof(v->dosname) - 1);
-        strncpy(v->devname, bd->devname, sizeof(v->devname) - 1);
-        v->sector_size = bd->block_size;
-        v->spb         = 1;
-        v->reserved    = 2;
-        v->start_block = 0;
-        v->num_blocks  = (ULONG)(bd->total_bytes / bd->block_size);
-        v->dostype     = bel(buf, 0);
-        v->fskind      = Volume_FsKind(v->dostype);
-        v->heads = 1; v->bpt = 1; v->lowcyl = 0; v->highcyl = v->num_blocks ? v->num_blocks - 1 : 0;
-        vl->count = 1;
-        FreeVec(buf);
-        return TRUE;
-    }
+/* buf holds the RDB on entry; adds its partitions to vl. */
+static void walk_partitions(struct BlockDev *bd, UBYTE *buf, struct VolumeList *vl)
+{
+    ULONG part = bel(buf, RDB_PARTITIONLIST / 4), guard = 0;
 
-    part = bel(buf, RDB_PARTITIONLIST / 4);
     while (part != 0xFFFFFFFFUL && part != 0 && vl->count < MAX_VOLUMES && guard++ < 64) {
         struct VolumeInfo *v;
         ULONG n;
@@ -275,7 +256,107 @@ BOOL Volume_EnumerateImage(struct BlockDev *bd, struct VolumeList *vl,
         if (v->heads && v->bpt) vl->count++;
         part = bel(buf, PB_NEXT / 4);
     }
+}
 
+BOOL Volume_ReadRDB(struct BlockDev *bd, struct VolumeList *vl)
+{
+    UBYTE *buf;
+
+    memset(vl, 0, sizeof(*vl));
+    buf = (UBYTE *)AllocVec(bd->block_size, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!buf) return FALSE;
+    if (find_rdb(bd, buf) != 0xFFFFFFFFUL) walk_partitions(bd, buf, vl);
+    FreeVec(buf);
+    return vl->count > 0;
+}
+
+static BOOL devname_eq(const char *a, const char *b)
+{
+    for (;;) {
+        char ca = *a++, cb = *b++;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return FALSE;
+        if (!ca) return TRUE;
+    }
+}
+
+const struct VolumeInfo *Volume_FindOverlap(const struct VolumeList *vl,
+                                            const struct VolumeInfo *p)
+{
+    UWORD i;
+    for (i = 0; i < vl->count; i++) {
+        const struct VolumeInfo *e = &vl->v[i];
+        if (e == p || e->unit != p->unit || !e->num_blocks || !p->num_blocks) continue;
+        if (!devname_eq(e->devname, p->devname)) continue;
+        /* subtraction form: start + length may not fit in 32 bits */
+        if (p->start_block >= e->start_block ? p->start_block - e->start_block < e->num_blocks
+                                             : e->start_block - p->start_block < p->num_blocks)
+            return e;
+    }
+    return NULL;
+}
+
+BOOL Volume_EnumerateDisk(struct BlockDev *bd, struct VolumeList *vl,
+                          char *err, ULONG errlen)
+{
+    struct VolumeList *dos;
+    UWORD i;
+
+    if (err && errlen) err[0] = '\0';
+    if (!Volume_ReadRDB(bd, vl)) {
+        if (err && errlen) strncpy(err, "no RDB with usable partitions", errlen - 1);
+        return FALSE;
+    }
+    /* What the running system has mounted from this disk stays under the
+     * system's entry: that one carries the handler to inhibit. */
+    dos = (struct VolumeList *)AllocVec(sizeof(*dos), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!dos) { if (err && errlen) strncpy(err, "out of memory", errlen - 1); vl->count = 0; return FALSE; }
+    Volume_EnumerateMounted(dos);
+    for (i = 0; i < vl->count; i++) {
+        const struct VolumeInfo *e = Volume_FindOverlap(dos, &vl->v[i]);
+        if (e) vl->v[i] = *e;
+    }
+    FreeVec(dos);
+    return TRUE;
+}
+
+BOOL Volume_EnumerateImage(struct BlockDev *bd, struct VolumeList *vl,
+                           char *err, ULONG errlen)
+{
+    UBYTE *buf;
+
+    memset(vl, 0, sizeof(*vl));
+    if (err && errlen) err[0] = '\0';
+
+    buf = (UBYTE *)AllocVec(bd->block_size, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!buf) { if (err) strncpy(err, "out of memory", errlen - 1); return FALSE; }
+
+    if (find_rdb(bd, buf) == 0xFFFFFFFFUL) {
+        /* No RDB: treat the whole image as one partition, 512-byte blocks,
+         * FFS-style two reserved blocks, type from the boot block. */
+        struct VolumeInfo *v = &vl->v[0];
+        if (!BlockDev_ReadBlocks(bd, 0, 1, buf)) {
+            if (err) strncpy(err, "cannot read block 0", errlen - 1);
+            FreeVec(buf); return FALSE;
+        }
+        memset(v, 0, sizeof(*v));
+        strncpy(v->dosname, "IMAGE", sizeof(v->dosname) - 1);
+        strncpy(v->devname, bd->devname, sizeof(v->devname) - 1);
+        v->sector_size = bd->block_size;
+        v->spb         = 1;
+        v->reserved    = 2;
+        v->start_block = 0;
+        v->num_blocks  = (ULONG)(bd->total_bytes / bd->block_size);
+        v->dostype     = bel(buf, 0);
+        v->fskind      = Volume_FsKind(v->dostype);
+        v->heads = 1; v->bpt = 1; v->lowcyl = 0; v->highcyl = v->num_blocks ? v->num_blocks - 1 : 0;
+        vl->count = 1;
+        FreeVec(buf);
+        return TRUE;
+    }
+
+    walk_partitions(bd, buf, vl);
     FreeVec(buf);
     if (vl->count == 0 && err) strncpy(err, "RDB has no usable partitions", errlen - 1);
     return vl->count > 0;

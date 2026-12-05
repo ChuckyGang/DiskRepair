@@ -78,6 +78,18 @@ With arguments it is a Shell command:
     DiskRepair DH1: REPAIR UNDOFILE=Work:dh1.undo repair in place (asks for YES)
     DiskRepair DH1: UNDO UNDOFILE=Work:dh1.undo   put the old blocks back
     DiskRepair IMAGE=disk.hdf PART=DH1 ...        the same on a disk image file
+    DiskRepair DISKS                              the partitions of all disks, also those not mounted
+    DiskRepair DEVICE=scsi.device UNIT=1 LIST     the partitions in the RDB of one disk
+    DiskRepair DEVICE=scsi.device UNIT=1 PART=DH3 ...   work on one of them
+
+**Partitions that are not mounted.** The list normally shows what the running
+system has mounted. A partition the system did not mount - no handler for its
+filesystem, marked "do not mount", machine booted from a floppy - is not in
+it. *All disks* in the window (`DISKS` in the Shell) asks every disk driver
+for its disks and reads each partition table (RDB), and lists those
+partitions as "not mounted"; they can be checked, rescued and repaired like
+the others. This needs a readable RDB: a disk whose partition table itself is
+gone has to be given a new one first (AmiPart can search for lost partitions).
 
 Return codes: 0 clean, 5 warnings, 10 damaged, 20 failed.
 

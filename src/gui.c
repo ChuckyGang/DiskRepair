@@ -6,7 +6,7 @@
  *   buttons    Check | Repair plan | Repair | Rescue | Undelete | Undo   (Stop: second row)
  *   options    read all data / search lost files / deleted files too
  *   strings    rescue destination, undo file
- *   buttons    Image... | Rescan | About
+ *   buttons    Image... | Volumes | All disks (Amiga) | About
  *   listview   the findings, as the CLI prints them
  *   status     progress while working, the verdict afterwards
  *
@@ -50,7 +50,7 @@ char Gui_StartImage[256];
 
 enum { GID_LIST = 1, GID_CHECK, GID_PLAN, GID_REPAIR, GID_RESCUE, GID_UNDO, GID_STOP,
        GID_DEEP, GID_LOST, GID_DELETED, GID_DEST, GID_UNDOFILE, GID_IMAGE, GID_RESCAN,
-       GID_ABOUT, GID_RESULTS, GID_UNDELETE };
+       GID_ABOUT, GID_RESULTS, GID_UNDELETE, GID_DISKS };
 
 #define MAX_LINES   3000
 #define PATH_LEN    256
@@ -72,6 +72,7 @@ struct Gui {
     struct VolumeList *vols;
     WORD            selected;
     char            image[PATH_LEN];     /* "" = the mounted volumes */
+    BOOL            all_disks;           /* list every disk's RDB, not only what is mounted */
     struct List     lines;
     ULONG           nlines, pending;
     BOOL            lines_attached;
@@ -212,6 +213,18 @@ static void add_line(struct Gui *g, const char *s)
 /* volume list                                                         */
 /* ------------------------------------------------------------------ */
 
+/* Opening a unit that is not there can take a driver a while: say which
+ * one is being asked.  The window does not exist yet at program start. */
+static BOOL scan_progress(void *ud, const char *devname, ULONG unit)
+{
+    struct Gui *g = (struct Gui *)ud;
+    char s[160];
+    if (!g->win) return TRUE;
+    AD_SNPRINTF(s, GS(MSG_GUI_SCANNING), devname, (unsigned long)unit);
+    set_status(g, s);
+    return TRUE;
+}
+
 static void fill_labels(struct Gui *g)
 {
     UWORD i;
@@ -225,6 +238,8 @@ static void fill_labels(struct Gui *g)
             if (!Volume_EnumerateImage(bd, g->vols, err, sizeof(err))) g->vols->count = 0;
             BlockDev_Close(bd);
         }
+    } else if (g->all_disks) {
+        Volume_EnumerateAllDisks(g->vols, scan_progress, g);
     } else {
         Volume_EnumerateMounted(g->vols);
     }
@@ -233,7 +248,8 @@ static void fill_labels(struct Gui *g)
         Volume_FsName(v->dostype, fs, sizeof(fs));
         Volume_SizeString(v->num_blocks, v->sector_size, sz, sizeof(sz));
         AD_SNPRINTF(g->texts[i], "%-5s %-14s %-13s %8s  %s", v->dosname,
-                    v->volname[0] ? v->volname : "-", fs, sz,
+                    v->volname[0] ? v->volname :
+                    (!v->mounted && !g->image[0]) ? GS(MSG_GUI_NOT_MOUNTED) : "-", fs, sz,
                     g->image[0] ? "" : v->devname);
         g->nodes[i].ln_Name = g->texts[i];
         g->nodes[i].ln_Pri  = 0;
@@ -253,7 +269,8 @@ static void rescan(struct Gui *g)
                                     { TAG_DONE, 0 } };
         GT_SetGadgetAttrsA(g->lv_gad, g->win, NULL, attach);
     }
-    set_status(g, g->vols->count ? GS(MSG_GUI_SELECT) : GS(MSG_GUI_NO_PARTITIONS));
+    set_status(g, !g->vols->count ? GS(MSG_GUI_NO_PARTITIONS) :
+                  (g->all_disks && !g->image[0]) ? GS(MSG_GUI_SELECT_DISKS) : GS(MSG_GUI_SELECT));
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,7 +443,8 @@ static void handle_msg(struct Gui *g, ULONG iclass, UWORD code, struct Gadget *g
         case GID_LOST:    g->lost    = (code != 0); break;
         case GID_DELETED: g->deleted = (code != 0); break;
         case GID_IMAGE:   pick_image(g); break;
-        case GID_RESCAN:  g->image[0] = '\0'; rescan(g); break;
+        case GID_RESCAN:  g->image[0] = '\0'; g->all_disks = FALSE; rescan(g); break;
+        case GID_DISKS:   g->image[0] = '\0'; g->all_disks = TRUE;  rescan(g); break;
         case GID_ABOUT:   show_about(g); break;
         }
         break;
@@ -547,6 +565,10 @@ static BOOL build_window(struct Gui *g)
     ng.ng_LeftEdge += btn_w + pad;
     prev = button(g, prev, &ng, MSG_BTN_RESCAN, GID_RESCAN, FALSE); if (!prev) return FALSE;
     ng.ng_LeftEdge += btn_w + pad;
+#ifndef DISKREPAIR_HOST                 /* Linux has no device drivers to ask: Image... opens a disk there */
+    prev = button(g, prev, &ng, MSG_BTN_DISKS, GID_DISKS, FALSE);   if (!prev) return FALSE;
+    ng.ng_LeftEdge += btn_w + pad;
+#endif
     prev = button(g, prev, &ng, MSG_BTN_ABOUT, GID_ABOUT, FALSE);   if (!prev) return FALSE;
     ng.ng_LeftEdge = x0 + 5 * (btn_w + pad);                        /* Stop: right end, away from the rest */
     prev = g->stop_gad = button(g, prev, &ng, MSG_BTN_STOP, GID_STOP, TRUE); if (!prev) return FALSE;

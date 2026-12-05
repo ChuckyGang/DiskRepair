@@ -19,9 +19,10 @@
 
 extern BOOL DiskRepair_Debug;
 
-#define TEMPLATE "VOLUME,IMAGE/K,PART/K,LIST/S,CHECK/S,DEEP/S,LOST/S,RESCUE/K,DELETED/S,REPAIR/S,DRYRUN/S,UNDOFILE/K,UNDO/S,FORCE/S,ALL/S,DEBUG/S,UNDELETE/K"
+#define TEMPLATE "VOLUME,IMAGE/K,PART/K,LIST/S,CHECK/S,DEEP/S,LOST/S,RESCUE/K,DELETED/S,REPAIR/S,DRYRUN/S,UNDOFILE/K,UNDO/S,FORCE/S,ALL/S,DEBUG/S,UNDELETE/K,DEVICE/K,UNIT/K/N,DISKS/S"
 enum { A_VOLUME, A_IMAGE, A_PART, A_LIST, A_CHECK, A_DEEP, A_LOST, A_RESCUE, A_DELETED, A_REPAIR,
-       A_DRYRUN, A_UNDOFILE, A_UNDO, A_FORCE, A_ALL, A_DEBUG, A_UNDELETE, A_COUNT };
+       A_DRYRUN, A_UNDOFILE, A_UNDO, A_FORCE, A_ALL, A_DEBUG, A_UNDELETE, A_DEVICE, A_UNIT, A_DISKS,
+       A_COUNT };
 
 static void out(const char *s) { PutStr((CONST_STRPTR)s); }
 
@@ -65,7 +66,7 @@ static BOOL cli_confirm(void)
     return buf[0] == 'Y' && buf[1] == 'E' && buf[2] == 'S';
 }
 
-static void list_volumes(const struct VolumeList *vl)
+static void list_volumes(const struct VolumeList *vl, BOOL in_image)
 {
     UWORD i;
     if (vl->count == 0) { out(GS(MSG_CLI_NO_PARTITIONS)); return; }
@@ -76,7 +77,9 @@ static void list_volumes(const struct VolumeList *vl)
         Volume_FsName(v->dostype, fs, sizeof(fs));
         Volume_SizeString(v->num_blocks, v->sector_size, size, sizeof(size));
         outf(GS(MSG_CLI_LIST_ROW), v->dosname, v->volname[0] ? v->volname : "-", fs, size,
-             v->devname, (unsigned long)v->unit, v->is_boot ? GS(MSG_CLI_BOOT_SUFFIX) : "");
+             v->devname, (unsigned long)v->unit,
+             v->is_boot ? GS(MSG_CLI_BOOT_SUFFIX) :
+             (!v->mounted && !in_image) ? GS(MSG_CLI_NOT_MOUNTED_SUFFIX) : "");
     }
 }
 
@@ -128,7 +131,7 @@ LONG cli_run(void)
         PrintFault(IoErr(), (CONST_STRPTR)"DiskRepair");
         return RETURN_ERROR;
     }
-    if (!args[A_VOLUME] && !args[A_IMAGE] && !args[A_LIST]) {
+    if (!args[A_VOLUME] && !args[A_IMAGE] && !args[A_LIST] && !args[A_DEVICE] && !args[A_UNIT] && !args[A_DISKS]) {
         FreeArgs(rda);
         return CLI_NO_ARGS;
     }
@@ -141,14 +144,26 @@ LONG cli_run(void)
         bd = BlockDev_OpenFile((const char *)args[A_IMAGE]);
         if (!bd) { outf(GS(MSG_CLI_CANNOT_OPEN_IMAGE), (const char *)args[A_IMAGE]); rc = RETURN_ERROR; goto done; }
         if (!Volume_EnumerateImage(bd, vl, err, sizeof(err))) { outf("%s: %s\n", bd->devname, err); rc = RETURN_ERROR; goto done; }
+    } else if (args[A_DEVICE]) {
+        /* Straight from the disk's RDB: also the partitions the system did
+         * not mount.  PART= picks one, as with IMAGE=. */
+        char err[80];
+        ULONG unit = args[A_UNIT] ? (ULONG)*(LONG *)args[A_UNIT] : 0;
+        bd = BlockDev_Open((const char *)args[A_DEVICE], unit);
+        if (!bd) { outf(GS(MSG_CLI_CANNOT_OPEN_UNIT), (const char *)args[A_DEVICE], (unsigned long)unit); rc = RETURN_ERROR; goto done; }
+        if (!Volume_EnumerateDisk(bd, vl, err, sizeof(err))) { outf("%s unit %lu: %s\n", bd->devname, (unsigned long)unit, err); rc = RETURN_ERROR; goto done; }
+    } else if (args[A_UNIT]) {
+        out(GS(MSG_CLI_NEED_DEVICE)); rc = RETURN_ERROR; goto done;
+    } else if (args[A_DISKS]) {
+        Volume_EnumerateAllDisks(vl, NULL, NULL);
     } else {
         Volume_EnumerateMounted(vl);
     }
 
     if (args[A_DEBUG]) DiskRepair_Debug = TRUE;
-    if (args[A_LIST]) { list_volumes(vl); goto done; }
+    if (args[A_LIST] || (args[A_DISKS] && !args[A_VOLUME])) { list_volumes(vl, args[A_IMAGE] != 0); goto done; }
 
-    v = pick(vl, args[A_IMAGE] ? (const char *)args[A_PART] : (const char *)args[A_VOLUME]);
+    v = pick(vl, (args[A_IMAGE] || args[A_DEVICE]) ? (const char *)args[A_PART] : (const char *)args[A_VOLUME]);
     if (!v) { out(GS(MSG_CLI_PARTITION_NOT_FOUND)); rc = RETURN_ERROR; goto done; }
 
     if (!bd) {
