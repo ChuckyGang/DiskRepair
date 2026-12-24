@@ -528,7 +528,7 @@ MSG_GUI_NO_ASL
 asl.library is needed for the file requester.
 ;
 MSG_ABOUT_BODY
-DiskRepair %s (%s)\n\nChecks and repairs Amiga filesystems, or\ncopies what is readable to another place.\n\nExperimental. No responsibility is taken\nfor lost data.
+DiskRepair %s (%s)\n\nChecks and repairs Amiga filesystems, or\ncopies what is readable to another place.\n\nExperimental. No responsibility is taken\nfor lost data.\n\nhttps://github.com/ChuckyGang/DiskRepair
 ;
 MSG_F_DEL_OK
 Deleted file '%s' (%lu bytes) is still complete on the disk.
