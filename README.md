@@ -10,7 +10,7 @@ matters: rescue first, repair second.
 
 ## Download
 
-**[Latest build (prototype)](https://github.com/ChuckyGang/DiskRepair/releases/tag/proto)** — including the executable, a bootable ADF, a native Linux CLI binary, and the Linux GUI binary. Click **Assets** on that page to see the downloadable files.
+**[Latest build (prototype)](https://github.com/ChuckyGang/DiskRepair)** — including the executable, a bootable ADF, a native Linux CLI binary, and the Linux GUI binary. Click **Releases** on that page, then **Assets**, to see the downloadable files.
 
 ## What it does
 
