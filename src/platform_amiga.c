@@ -57,6 +57,38 @@ BOOL Plat_PathOnVolume(const char *path, const struct VolumeInfo *v)
     return same;
 }
 
+static struct MsgPort *port_of(const char *path)
+{
+    struct DevProc *dp = GetDeviceProc((CONST_STRPTR)path, NULL);
+    struct MsgPort *p = NULL;
+    if (dp) { p = dp->dvp_Port; FreeDeviceProc(dp); }
+    return p;
+}
+
+BOOL Plat_PathInRam(const char *path)
+{
+    struct MsgPort *p = port_of(path);
+    return p && p == port_of("RAM:");
+}
+
+BOOL Plat_OutputOnVolume(const struct VolumeInfo *v)
+{
+    BPTR o = Output();
+    return v->handler && o && ((struct FileHandle *)BADDR(o))->fh_Type == (struct MsgPort *)v->handler;
+}
+
+void Plat_FlushPath(const char *path)
+{
+    struct MsgPort *p = port_of(path);
+    if (p) DoPkt(p, ACTION_FLUSH, 0, 0, 0, 0, 0);
+}
+
+void Plat_Reboot(void)
+{
+    Delay(250);
+    ColdReboot();
+}
+
 /* --- rescue destination -------------------------------------------- */
 
 static char g_dest[256];

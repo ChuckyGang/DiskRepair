@@ -4,9 +4,10 @@
  * Front ends (CLI, Amiga window, Linux window) call only these.
  *
  *   OFS/FFS (DOS\0-5)  check, repair in place, rescue
- *   PFS3, SFS          basic check for now (structures are walked and
- *                      every block accounted for); repair and rescue
- *                      report "not supported yet"
+ *   PFS3               check, repair in place (overwritten anode blocks and
+ *                      bitmaps, see pfs_repair.c), rescue
+ *   SFS                basic check (structures are walked and every block
+ *                      accounted for), rescue; no repair in place yet
  */
 #ifndef FSCHECK_H
 #define FSCHECK_H
@@ -33,6 +34,6 @@ LONG Fs_Repair(struct BlockDev *bd, const struct VolumeInfo *vi,
 LONG Fs_Rescue(struct BlockDev *bd, const struct VolumeInfo *vi, const char *dest,
                const struct RescueOpts *o, struct Report *rep, struct RescueStats *st);
 LONG Fs_Undo  (struct BlockDev *bd, const struct VolumeInfo *vi, const char *path,
-               struct Report *rep);
+               BOOL boot_ok, struct Report *rep);
 
 #endif /* FSCHECK_H */

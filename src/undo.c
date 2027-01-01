@@ -46,17 +46,37 @@ BOOL Undo_Write(const char *path, const struct VolumeInfo *vi, ULONG nblocks, UL
         if (Write(fh, n, 4) != 4 || Write(fh, (APTR)orig, (LONG)bsz) != (LONG)bsz) ok = FALSE;
     }
     Close(fh);
+    Plat_FlushPath(path);             /* on the disk before the first block of the repair is */
     if (!ok && err && errlen) snprintf(err, errlen, GS(MSG_U_WRITE_FAILED), path);
     return ok;
 }
 
+BOOL Write_Begin(const struct VolumeInfo *vi, const char *undo, BOOL no_undo, BOOL boot_ok, BOOL keep_undo,
+                 struct Report *rep)
+{
+    char err[160];
+    err[0] = '\0';
+    if (vi->is_boot && !boot_ok)          { Rep_Add(rep, SEV_FATAL, GS(MSG_B_NEED_CONSENT), vi->dosname); return FALSE; }
+    if (!no_undo && (!undo || !undo[0]))  { Rep_Add(rep, SEV_FATAL, "%s", GS(MSG_R_NEED_UNDO)); return FALSE; }
+    if (!no_undo && Plat_PathOnVolume(undo, vi))      { Rep_Add(rep, SEV_FATAL, GS(MSG_U_SAME_VOLUME), undo); return FALSE; }
+    if (!no_undo && vi->is_boot && keep_undo && Plat_PathInRam(undo)) { Rep_Add(rep, SEV_FATAL, GS(MSG_B_UNDO_IN_RAM), undo); return FALSE; }
+    if (vi->is_boot && Plat_OutputOnVolume(vi)) { Rep_Add(rep, SEV_FATAL, GS(MSG_B_OUTPUT), vi->dosname); return FALSE; }
+    if (!Plat_Inhibit(vi, TRUE, err, sizeof(err))) { Rep_Add(rep, SEV_FATAL, "%s", err); return FALSE; }
+    return TRUE;
+}
+
+void Write_End(const struct VolumeInfo *vi, const struct BlockDev *bd, struct Report *rep)
+{
+    if (vi->is_boot && bd->writes_armed) { rep->reboot = TRUE; return; }
+    Plat_Inhibit(vi, FALSE, NULL, 0);
+}
+
 LONG Undo_Restore(struct BlockDev *bd, const struct VolumeInfo *vi, const char *path,
-                  struct Report *rep)
+                  BOOL boot_ok, struct Report *rep)
 {
     UBYTE hdr[32], n[4], *buf;
     BPTR  fh;
     ULONG bsz, count, spb, i, nblocks;
-    char  err[128];
     LONG  rc = RETURN_OK;
 
     if (Plat_PathOnVolume(path, vi)) {
@@ -81,9 +101,7 @@ LONG Undo_Restore(struct BlockDev *bd, const struct VolumeInfo *vi, const char *
     buf = (UBYTE *)AllocVec(bsz, MEMF_PUBLIC);
     if (!buf) { Close(fh); Rep_Add(rep, SEV_FATAL, "%s", GS(MSG_OUT_OF_MEMORY)); return RETURN_FAIL; }
 
-    err[0] = '\0';
-    if (!Plat_Inhibit(vi, TRUE, err, sizeof(err))) {
-        Rep_Add(rep, SEV_FATAL, "%s", err);
+    if (!Write_Begin(vi, path, FALSE, boot_ok, FALSE, rep)) {
         FreeVec(buf); Close(fh);
         return RETURN_FAIL;
     }
@@ -102,7 +120,7 @@ LONG Undo_Restore(struct BlockDev *bd, const struct VolumeInfo *vi, const char *
         }
     }
     BlockDev_Update(bd);
-    Plat_Inhibit(vi, FALSE, NULL, 0);
+    Write_End(vi, bd, rep);
     if (rc == RETURN_OK) Rep_Add(rep, SEV_INFO, GS(MSG_U_RESTORED), (unsigned long)count);
     FreeVec(buf);
     Close(fh);

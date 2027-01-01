@@ -11,7 +11,10 @@
 
 struct RepairOpts {
     BOOL        dry;         /* plan only: nothing is written, no undo file */
-    const char *undo_path;   /* required unless dry; on another volume */
+    const char *undo_path;   /* required unless dry or no_undo; on another volume */
+    BOOL        no_undo;     /* the user agreed to a repair that cannot be taken back */
+    BOOL        boot_ok;     /* the user agreed to a repair of the boot volume,
+                              * which ends with a restart (see undo.h) */
 };
 
 /* DOS return code: 0 repaired / nothing to do, 5 dry run with changes

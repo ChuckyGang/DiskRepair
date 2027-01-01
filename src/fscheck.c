@@ -6,6 +6,7 @@
 #include "clib.h"
 #include "fscheck.h"
 #include "ffs_scan.h"
+#include "pfs_repair.h"
 #include "fsmap.h"
 #include "undo.h"
 #include "platform.h"
@@ -13,7 +14,7 @@
 
 static BOOL is_ffs(const struct VolumeInfo *vi) { return vi->fskind == FS_FFS && (vi->dostype & 7) < 6; }
 
-BOOL Fs_CanRepair(const struct VolumeInfo *vi) { return is_ffs(vi); }
+BOOL Fs_CanRepair(const struct VolumeInfo *vi) { return is_ffs(vi) || vi->fskind == FS_PFS; }
 BOOL Fs_CanRescue(const struct VolumeInfo *vi) { return is_ffs(vi) || vi->fskind == FS_PFS || vi->fskind == FS_SFS; }
 
 static BOOL map_progress(void *ud, ULONG done, ULONG total, const char *what)
@@ -21,7 +22,7 @@ static BOOL map_progress(void *ud, ULONG done, ULONG total, const char *what)
     return Rep_Progress((struct Report *)ud, done, total, what);
 }
 
-/* PFS3 / SFS: walk the structures with the block-map builder and see
+/* SFS: walk the structures with the block-map builder and see
  * whether every block marked used is accounted for. */
 static LONG map_check(struct BlockDev *bd, const struct VolumeInfo *vi, struct Report *rep)
 {
@@ -53,6 +54,7 @@ LONG Fs_Check(struct BlockDev *bd, const struct VolumeInfo *vi,
         so.orphans = o ? o->lost : FALSE;
         return FfsCheck_Run(bd, vi, &so, rep);
     case FS_PFS:
+        return PfsCheck_Run(bd, vi, rep);
     case FS_SFS:
         return map_check(bd, vi, rep);
     default:
@@ -65,7 +67,7 @@ LONG Fs_Repair(struct BlockDev *bd, const struct VolumeInfo *vi,
                const struct RepairOpts *o, struct Report *rep)
 {
     if (!Fs_CanRepair(vi)) { Rep_Add(rep, SEV_FATAL, "%s", GS(MSG_C_REPAIR_UNSUPPORTED)); return RETURN_FAIL; }
-    return FfsRepair_Run(bd, vi, o, rep);
+    return vi->fskind == FS_PFS ? PfsRepair_Run(bd, vi, o, rep) : FfsRepair_Run(bd, vi, o, rep);
 }
 
 LONG Fs_Rescue(struct BlockDev *bd, const struct VolumeInfo *vi, const char *dest,
@@ -87,7 +89,7 @@ LONG Fs_Rescue(struct BlockDev *bd, const struct VolumeInfo *vi, const char *des
     return rc;
 }
 
-LONG Fs_Undo(struct BlockDev *bd, const struct VolumeInfo *vi, const char *path, struct Report *rep)
+LONG Fs_Undo(struct BlockDev *bd, const struct VolumeInfo *vi, const char *path, BOOL boot_ok, struct Report *rep)
 {
-    return Undo_Restore(bd, vi, path, rep);
+    return Undo_Restore(bd, vi, path, boot_ok, rep);
 }

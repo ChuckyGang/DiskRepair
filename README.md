@@ -16,10 +16,10 @@ matters: rescue first, repair second.
 
 | | OFS / FFS (DOS\0 - DOS\5) | PFS3 | SFS |
 |---|---|---|---|
-| Check (read-only) | yes | basic | basic |
+| Check (read-only) | yes | yes | basic |
 | Rescue to another path | yes | yes | yes (SFS\0) |
 | Undelete to another path | yes, also after a quick format | the files in PFS3's deldir | the files in SFS's `.recycled` |
-| Repair in place | yes (directories on DOS\4/5: not yet) | not yet | not yet |
+| Repair in place | yes (directories on DOS\4/5: not yet) | overwritten anode blocks, bitmaps | not yet |
 
 Long-filename FFS (DOS\6, DOS\7) is refused for now.
 
@@ -62,6 +62,28 @@ directory, the bitmap. It never overwrites file data and never erases a
 header, so anything it has to take out of a directory (a file whose block
 list is broken) is still there for a later rescue run. `UNDO` puts the saved
 blocks back.
+
+**Repair in place on PFS3** handles an anode block (where PFS3 keeps the
+block lists of its files) that was overwritten, plus wrong bitmaps and free
+counts. PFS3 writes every changed block to a new place, so an older copy of
+the lost one is usually still on the disk and is put back. Because that copy
+is older than the rest, every file that depends on it is checked against its
+size and the bitmap. A file the copy does not know yet is connected again
+when exactly one run of ownerless blocks has the right length (it is
+reported: please look at that file), and cut to the part that is certain
+otherwise. Any other damage is refused: rescue instead.
+
+One way to get such damage: the same disk image open in two emulators, or in
+an emulator and something else, at the same time.
+
+**The boot disk** can be repaired in place too, after an extra warning (from
+a script: `REPAIR FORCE BOOT`). Close all other programs first. The disk is
+locked during the work, and once something has been written it stays locked
+until the Amiga restarts, which DiskRepair does by itself: otherwise the
+filing system could write old blocks from its memory over the repair. The
+undo file must be on another disk, and not in RAM:. An Amiga with no other
+disk can be repaired without an undo file (`NOUNDO`, or the button in the
+window); such a repair cannot be taken back.
 
 ## Usage (Amiga)
 
@@ -133,6 +155,7 @@ All texts are in `catalogs/DiskRepair.cd`; see `catalogs/README.txt`.
     python3 test/repairtest.py all --fuzz 150     damage scenarios + random damage, FFS/OFS/DOS\3
     python3 test/handlertest.py                   repaired images through the real FastFileSystem
     python3 test/guitest.py                       the window does what the CLI does (headless)
+    python3 test/pfsrepairtest.py                 PFS3 repair, on volumes made and used again by the real pfs3aio
 
 `repairtest.py` damages a pristine image in known ways (bitmap, hash chains,
 headers, directories, the root block, data pointers, extension blocks,
@@ -146,9 +169,10 @@ image untouched, and undo must bring the damaged image back bit for bit.
 FastFileSystem (through amifuse) has to list the volume, write a new file to
 it and read files back, and the volume has to be clean afterwards.
 
-Not tested yet: real hardware, the Amiga window, a mounted volume (inhibit,
-undo-file and destination checks against the volume's handler), block sizes
-other than 512 bytes, and above all disks damaged by something other than
+Tried by hand in Amiberry: the Amiga window, and repairs of a mounted second
+drive and of the boot disk itself (PFS3 and FFS).
+
+Not tested yet: real hardware, block sizes other than 512 bytes, and above all disks damaged by something other than
 these tests. Images of really broken disks are very welcome.
 
 ## Layout
@@ -159,7 +183,8 @@ these tests. Images of really broken disks are very welcome.
     src/ffs_rescue.c    copy to another path
     src/undo.c          the undo file
     src/fscheck.c       dispatch per filesystem (what front ends call)
-    src/pfs_*.c, sfs_map.c, fsmap.c    PFS3 / SFS structure walk (basic check)
+    src/pfs_core.c, pfs_repair.c       PFS3 access with a RAM overlay, check and repair in place
+    src/sfs_map.c, pfs_map.c, fsmap.c  SFS / PFS3 structure walk (block map)
     src/pfs_rescue.c, sfs_rescue.c, resc_common.c   PFS3 / SFS rescue and undelete
     src/cli.c, gui.c    the two front ends
     src/platform_amiga.c, host/host_platform.c   inhibit, rescue destination

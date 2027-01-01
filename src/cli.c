@@ -13,15 +13,16 @@
 #include "volume.h"
 #include "report.h"
 #include "fscheck.h"
+#include "platform.h"
 #include "cli.h"
 #include "version.h"
 #include "locale_support.h"
 
 extern BOOL DiskRepair_Debug;
 
-#define TEMPLATE "VOLUME,IMAGE/K,PART/K,LIST/S,CHECK/S,DEEP/S,LOST/S,RESCUE/K,DELETED/S,REPAIR/S,DRYRUN/S,UNDOFILE/K,UNDO/S,FORCE/S,ALL/S,DEBUG/S,UNDELETE/K,DEVICE/K,UNIT/K/N,DISKS/S"
+#define TEMPLATE "VOLUME,IMAGE/K,PART/K,LIST/S,CHECK/S,DEEP/S,LOST/S,RESCUE/K,DELETED/S,REPAIR/S,DRYRUN/S,UNDOFILE/K,UNDO/S,FORCE/S,ALL/S,DEBUG/S,UNDELETE/K,DEVICE/K,UNIT/K/N,DISKS/S,BOOT/S,NOUNDO/S"
 enum { A_VOLUME, A_IMAGE, A_PART, A_LIST, A_CHECK, A_DEEP, A_LOST, A_RESCUE, A_DELETED, A_REPAIR,
-       A_DRYRUN, A_UNDOFILE, A_UNDO, A_FORCE, A_ALL, A_DEBUG, A_UNDELETE, A_DEVICE, A_UNIT, A_DISKS,
+       A_DRYRUN, A_UNDOFILE, A_UNDO, A_FORCE, A_ALL, A_DEBUG, A_UNDELETE, A_DEVICE, A_UNIT, A_DISKS, A_BOOT, A_NOUNDO,
        A_COUNT };
 
 static void out(const char *s) { PutStr((CONST_STRPTR)s); }
@@ -184,16 +185,20 @@ LONG cli_run(void)
         if (!args[A_UNDOFILE]) { outf("%s\n", GS(MSG_R_NEED_UNDO)); rc = RETURN_ERROR; goto done; }
         if (!args[A_FORCE]) {
             outf(GS(MSG_CLI_UNDO_WARNING), v->dosname, (const char *)args[A_UNDOFILE]);
+            if (v->is_boot) outf(GS(MSG_B_CLI_WARNING), v->dosname);
             if (!cli_confirm()) { out(GS(MSG_CLI_CANCELLED)); rc = RETURN_WARN; goto done; }
         }
-        rc = Fs_Undo(bd, v, (const char *)args[A_UNDOFILE], &rep);
+        rc = Fs_Undo(bd, v, (const char *)args[A_UNDOFILE], !args[A_FORCE] || args[A_BOOT], &rep);
     } else if (args[A_REPAIR] || args[A_DRYRUN]) {
         struct RepairOpts ro;
         ro.dry = args[A_DRYRUN] != 0;
         ro.undo_path = (const char *)args[A_UNDOFILE];
-        if (!ro.dry && !ro.undo_path) { outf("%s\n", GS(MSG_R_NEED_UNDO)); rc = RETURN_ERROR; goto done; }
+        ro.boot_ok = !args[A_FORCE] || args[A_BOOT];      /* without FORCE the question below asks */
+        ro.no_undo = args[A_NOUNDO] && !ro.undo_path;
+        if (!ro.dry && !ro.undo_path && !ro.no_undo) { outf("%s\n", GS(MSG_R_NEED_UNDO)); rc = RETURN_ERROR; goto done; }
         if (!ro.dry && !args[A_FORCE]) {
-            outf(GS(MSG_CLI_REPAIR_WARNING), v->dosname, v->devname);
+            outf(ro.no_undo ? GS(MSG_N_CLI_WARNING) : GS(MSG_CLI_REPAIR_WARNING), v->dosname, v->devname);
+            if (v->is_boot) outf(GS(MSG_B_CLI_WARNING), v->dosname);
             if (!cli_confirm()) { out(GS(MSG_CLI_CANCELLED)); rc = RETURN_WARN; goto done; }
         }
         rc = Fs_Repair(bd, v, &ro, &rep);
@@ -219,6 +224,11 @@ LONG cli_run(void)
         for (sv = SEV_WARN; sv <= SEV_FIX; sv++)
             if (rep.count[sv] > rep.shown[sv])
                 outf(GS(MSG_CLI_MORE_LINES), (unsigned long)(rep.count[sv] - rep.shown[sv]));
+    }
+    if (rep.reboot) {
+        out(GS(MSG_B_CLI_RESTART));
+        Flush(Output());
+        Plat_Reboot();
     }
     if (DiskRepair_Debug)
         outf("Device I/O: %lu reads, %lu writes\n", (unsigned long)bd->reads, (unsigned long)bd->writes);

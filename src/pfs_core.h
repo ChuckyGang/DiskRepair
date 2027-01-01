@@ -21,11 +21,10 @@
  * seqnr % indexperblock; index blocks are listed in the rootblock (small
  * mode) or in 'SB' blocks listed in the rootblock extension (superindex).
  *
- * Reads go straight to the device.  Writes exist only on an armed
- * BlockDev (blockdev.h) and are issued by the engine alone: single
- * anode sectors and single data-bitmap sectors, nothing else.  The
- * rootblock, the reserved bitmap, index, super, directory and deldir
- * blocks are never written by DiskRepair.
+ * Reads go straight to the device, unless a sector overlay is open
+ * (pfs_ovl_begin): then every write stays in RAM and every read sees it.
+ * The repair (pfs_repair.c) works on that overlay only and writes the
+ * changed sectors to the disk itself, at the very end.
  */
 #ifndef PFS_CORE_H
 #define PFS_CORE_H
@@ -64,6 +63,10 @@
 
 struct PfsRun { ULONG start, len; };
 
+/* RAM overlay of changed 512-byte sectors (a repair changes a few dozen) */
+struct PfsOvl { ULONG n, cap; ULONG *sec; UBYTE **orig; };   /* orig[i]: 512 bytes as on disk, then 512 as now */
+
+
 struct PfsVol {
     struct BlockDev *bd;
     ULONG part_start;          /* device block of partition sector 0 */
@@ -96,6 +99,7 @@ struct PfsVol {
      * scan the bitmap.  Only an accelerator - a run it returns is checked
      * against the bits before use. */
     struct Carr runs;          /* of struct PfsRun; runs.ok = index available */
+    struct PfsOvl *ovl;        /* NULL = plain view of the disk */
     /* progress callback for long loops (may be NULL) */
     FsMapProgress cb;
     void *cb_ud;
@@ -110,6 +114,17 @@ BOOL pfs_read_sectors (struct PfsVol *v, ULONG sector, ULONG n, void *buf);
 BOOL pfs_write_sectors(struct PfsVol *v, ULONG sector, ULONG n, const void *buf);
 /* one reserved block (resblksize bytes) at sector nr */
 BOOL pfs_res_read(struct PfsVol *v, ULONG nr, UBYTE *buf);
+
+BOOL  pfs_ovl_begin(struct PfsVol *v);
+ULONG pfs_ovl_count(const struct PfsVol *v);
+/* i-th changed sector (partition relative); sectors written back to what
+ * they were are not in the overlay's count after pfs_ovl_prune */
+BOOL  pfs_ovl_get(const struct PfsVol *v, ULONG i, ULONG *sector, const UBYTE **orig, const UBYTE **now);
+void  pfs_ovl_prune(struct PfsVol *v);
+/* forget the cached index and anode blocks (after writing one of them) */
+void  pfs_flush_cache(struct PfsVol *v);
+/* load anode index block nr into v->ibuf */
+BOOL  pfs_get_index(struct PfsVol *v, ULONG nr);
 
 /* anodes */
 BOOL pfs_get_anode(struct PfsVol *v, ULONG anodenr, ULONG *cs, ULONG *blk, ULONG *next);

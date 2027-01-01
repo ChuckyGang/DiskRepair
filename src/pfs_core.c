@@ -23,15 +23,101 @@
 /* raw access                                                          */
 /* ------------------------------------------------------------------ */
 
+static LONG ovl_find(const struct PfsOvl *o, ULONG sector)
+{
+    ULONG i;
+    for (i = 0; i < o->n; i++) if (o->sec[i] == sector) return (LONG)i;
+    return -1;
+}
+
+BOOL pfs_ovl_begin(struct PfsVol *v)
+{
+    if (!v->ovl) v->ovl = (struct PfsOvl *)AllocVec(sizeof(struct PfsOvl), MEMF_PUBLIC | MEMF_CLEAR);
+    return v->ovl != NULL;
+}
+
+static void ovl_end(struct PfsVol *v)
+{
+    struct PfsOvl *o = v->ovl;
+    ULONG i;
+    if (!o) return;
+    for (i = 0; i < o->n; i++) FreeVec(o->orig[i]);
+    if (o->sec) FreeVec(o->sec);
+    if (o->orig) FreeVec(o->orig);
+    FreeVec(o);
+    v->ovl = NULL;
+}
+
+static BOOL ovl_put(struct PfsVol *v, ULONG sector, const UBYTE *data)
+{
+    struct PfsOvl *o = v->ovl;
+    LONG i = ovl_find(o, sector);
+    if (i < 0) {
+        UBYTE *pair;
+        if (o->n == o->cap) {
+            ULONG ncap = o->cap ? o->cap * 2 : 32;
+            ULONG  *ns = (ULONG *)AllocVec(ncap * sizeof(ULONG), MEMF_PUBLIC);
+            UBYTE **no = (UBYTE **)AllocVec(ncap * sizeof(UBYTE *), MEMF_PUBLIC);
+            if (!ns || !no) { if (ns) FreeVec(ns); if (no) FreeVec(no); return FALSE; }
+            if (o->n) { memcpy(ns, o->sec, o->n * sizeof(ULONG)); memcpy(no, o->orig, o->n * sizeof(UBYTE *)); }
+            if (o->sec) FreeVec(o->sec);
+            if (o->orig) FreeVec(o->orig);
+            o->sec = ns; o->orig = no; o->cap = ncap;
+        }
+        pair = (UBYTE *)AllocVec(SEC * 2, MEMF_PUBLIC);
+        if (!pair) return FALSE;
+        if (!BlockDev_ReadBlocks(v->bd, v->part_start + sector, 1, pair)) { FreeVec(pair); return FALSE; }
+        i = (LONG)o->n++;
+        o->sec[i] = sector; o->orig[i] = pair;
+    }
+    memcpy(o->orig[i] + SEC, data, SEC);
+    return TRUE;
+}
+
+ULONG pfs_ovl_count(const struct PfsVol *v) { return v->ovl ? v->ovl->n : 0; }
+
+BOOL pfs_ovl_get(const struct PfsVol *v, ULONG i, ULONG *sector, const UBYTE **orig, const UBYTE **now)
+{
+    if (!v->ovl || i >= v->ovl->n) return FALSE;
+    if (sector) *sector = v->ovl->sec[i];
+    if (orig)   *orig   = v->ovl->orig[i];
+    if (now)    *now    = v->ovl->orig[i] + SEC;
+    return TRUE;
+}
+
+void pfs_ovl_prune(struct PfsVol *v)
+{
+    struct PfsOvl *o = v->ovl;
+    ULONG i, n = 0;
+    if (!o) return;
+    for (i = 0; i < o->n; i++) {
+        if (memcmp(o->orig[i], o->orig[i] + SEC, SEC) == 0) { FreeVec(o->orig[i]); continue; }
+        o->sec[n] = o->sec[i]; o->orig[n] = o->orig[i]; n++;
+    }
+    o->n = n;
+}
+
 BOOL pfs_read_sectors(struct PfsVol *v, ULONG sector, ULONG n, void *buf)
 {
     if (sector >= v->nsectors || n > v->nsectors - sector) return FALSE;
-    return BlockDev_ReadBlocks(v->bd, v->part_start + sector, n, buf);
+    if (!BlockDev_ReadBlocks(v->bd, v->part_start + sector, n, buf)) return FALSE;
+    if (v->ovl) {
+        ULONG i;
+        for (i = 0; i < v->ovl->n; i++)
+            if (v->ovl->sec[i] >= sector && v->ovl->sec[i] - sector < n)
+                memcpy((UBYTE *)buf + (v->ovl->sec[i] - sector) * SEC, v->ovl->orig[i] + SEC, SEC);
+    }
+    return TRUE;
 }
 
 BOOL pfs_write_sectors(struct PfsVol *v, ULONG sector, ULONG n, const void *buf)
 {
     if (sector >= v->nsectors || n > v->nsectors - sector) return FALSE;
+    if (v->ovl) {
+        ULONG i;
+        for (i = 0; i < n; i++) if (!ovl_put(v, sector + i, (const UBYTE *)buf + i * SEC)) return FALSE;
+        return TRUE;
+    }
     return BlockDev_WriteBlocks(v->bd, v->part_start + sector, n, buf);
 }
 
@@ -117,6 +203,7 @@ BOOL pfs_open(struct PfsVol *v, struct BlockDev *bd, const struct VolumeInfo *vi
 
 void pfs_close(struct PfsVol *v)
 {
+    ovl_end(v);
     if (v->root) FreeVec(v->root);
     if (v->bm) FreeVec(v->bm);
     carr_free(&v->runs);
@@ -150,6 +237,13 @@ static BOOL get_index_block(struct PfsVol *v, ULONG nr)
     if (!pfs_res_read(v, blk, v->ibuf) || be16(v->ibuf, 0) != PFS_ID_IB) { v->ibuf_nr = 0xFFFFFFFFUL; return FALSE; }
     v->ibuf_nr = nr;
     return TRUE;
+}
+
+BOOL pfs_get_index(struct PfsVol *v, ULONG nr) { return get_index_block(v, nr); }
+
+void pfs_flush_cache(struct PfsVol *v)
+{
+    v->ibuf_nr = v->abuf_seq = v->sbuf_nr = 0xFFFFFFFFUL;
 }
 
 /* Load the anode block holding anodenr; returns the byte offset of the

@@ -40,6 +40,7 @@
 #include "volume.h"
 #include "report.h"
 #include "fscheck.h"
+#include "platform.h"
 #include "gui.h"
 #include "version.h"
 #include "locale_support.h"
@@ -71,6 +72,8 @@ struct Gui {
     char            texts[MAX_VOLUMES][96];
     struct VolumeList *vols;
     WORD            selected;
+    struct Gadget  *job_gad[6];         /* Check .. Undo, as in row1 */
+    BOOL            can_repair;         /* the last check of the selected partition found problems */
     char            image[PATH_LEN];     /* "" = the mounted volumes */
     BOOL            all_disks;           /* list every disk's RDB, not only what is mounted */
     struct List     lines;
@@ -120,6 +123,21 @@ static void set_disabled(struct Gui *g, struct Gadget *gad, BOOL off)
 {
     struct TagItem t[] = { { GA_Disabled, (ULONG)off }, { TAG_DONE, 0 } };
     GT_SetGadgetAttrsA(gad, g->win, NULL, t);
+}
+
+/* Grey what makes no sense now.  Repair (plan) needs a check that found
+ * problems; Rescue, Undelete and Undo do not depend on one. */
+static void update_buttons(struct Gui *g)
+{
+    const struct VolumeInfo *v = g->selected >= 0 && g->selected < (WORD)g->vols->count ? &g->vols->v[g->selected] : NULL;
+    BOOL on[6];
+    int  i;
+    on[0] = v != NULL;
+    on[1] = on[2] = v && g->can_repair && Fs_CanRepair(v);
+    on[3] = on[4] = v && Fs_CanRescue(v);
+    on[5] = v && Fs_CanRepair(v);
+    for (i = 0; i < 6; i++) set_disabled(g, g->job_gad[i], (BOOL)(g->busy || !on[i]));
+    set_disabled(g, g->stop_gad, (BOOL)!g->busy);
 }
 
 static LONG ask(struct Gui *g, const char *title, const char *body, const char *gadgets)
@@ -269,6 +287,8 @@ static void rescan(struct Gui *g)
                                     { TAG_DONE, 0 } };
         GT_SetGadgetAttrsA(g->lv_gad, g->win, NULL, attach);
     }
+    g->can_repair = FALSE;
+    update_buttons(g);
     set_status(g, !g->vols->count ? GS(MSG_GUI_NO_PARTITIONS) :
                   (g->all_disks && !g->image[0]) ? GS(MSG_GUI_SELECT_DISKS) : GS(MSG_GUI_SELECT));
 }
@@ -316,6 +336,67 @@ static BOOL gui_progress(void *ud, ULONG done, ULONG total, const char *what)
     return TRUE;
 }
 
+/* File requester for the undo file; FALSE = cancelled. */
+static BOOL pick_undo(struct Gui *g, const struct VolumeInfo *v, char *undo, BOOL save)
+{
+    struct FileRequester *fr;
+    char name[48];
+    BOOL ok = FALSE;
+    struct TagItem t[] = { { ASLFR_TitleText, (IPTR)GS(save ? MSG_N_TITLE_SAVE : MSG_N_TITLE_LOAD) },
+                           { ASLFR_DoSaveMode, (ULONG)save },
+                           { ASLFR_InitialFile, (IPTR)name }, { TAG_DONE, 0 } };
+    AD_SNPRINTF(name, "DiskRepair-%s.undo", v->dosname);
+    if (!AslBase) { set_status(g, GS(MSG_GUI_NEED_UNDO)); ActivateGadget(g->undo_gad, g->win, NULL); return FALSE; }
+    fr = (struct FileRequester *)AllocAslRequest(ASL_FileRequest, t);
+    if (!fr) return FALSE;
+    if (AslRequest(fr, NULL) && fr->fr_File && fr->fr_File[0]) {
+        strncpy(undo, (const char *)fr->fr_Drawer, PATH_LEN - 1); undo[PATH_LEN - 1] = '\0';
+        ok = AddPart((STRPTR)undo, (CONST_STRPTR)fr->fr_File, PATH_LEN) != 0;
+        if (ok) {
+            struct TagItem st[] = { { GTST_String, (IPTR)undo }, { TAG_DONE, 0 } };
+            GT_SetGadgetAttrsA(g->undo_gad, g->win, NULL, st);
+        }
+    }
+    FreeAslRequest(fr);
+    return ok;
+}
+
+/* Before any other question: a usable undo file, or FALSE.  A repair can
+ * also go on without one (undo is "" then): a one-disk Amiga has no place.  Says what the
+ * file is for when there is none, and what is wrong with a bad choice. */
+static BOOL get_undo(struct Gui *g, const struct VolumeInfo *v, char *undo, BOOL save)
+{
+    char body[700];
+    for (;;) {
+        size_t n = strlen(undo);
+        if (!n)
+            AD_SNPRINTF(body, GS(!save ? MSG_N_WHAT_LOAD : v->is_boot ? MSG_N_WHAT_BOOT : MSG_N_WHAT), v->dosname);
+        else if (undo[n - 1] == ':' || undo[n - 1] == '/')
+            AD_SNPRINTF(body, GS(MSG_N_NO_NAME), undo);
+        else if (Plat_PathOnVolume(undo, v))
+            AD_SNPRINTF(body, GS(MSG_N_SAME), undo, v->dosname);
+        else if (save && v->is_boot && Plat_PathInRam(undo))
+            AD_SNPRINTF(body, GS(MSG_N_RAM), undo);
+        else {
+            BPTR l = save ? Lock((CONST_STRPTR)undo, ACCESS_READ) : 0;
+            if (!l) return TRUE;
+            UnLock(l);
+            AD_SNPRINTF(body, GS(MSG_N_EXISTS), undo);
+            switch (ask(g, GS(MSG_APPNAME), body, GS(MSG_N_EXISTS_GADS))) {
+            case 1:  if (!pick_undo(g, v, undo, save)) return FALSE; continue;
+            case 2:  return TRUE;
+            default: return FALSE;
+            }
+        }
+        switch (ask(g, GS(MSG_APPNAME), body, GS(save ? MSG_N_GADS_SAVE : MSG_N_GADS))) {
+        case 1:  break;
+        case 2:  undo[0] = '\0'; return TRUE;              /* only in the save version */
+        default: return FALSE;
+        }
+        if (!pick_undo(g, v, undo, save)) return FALSE;
+    }
+}
+
 /* what: 0 check, 1 repair plan, 2 repair, 3 rescue, 4 undo, 5 undelete */
 static void run_job(struct Gui *g, int what)
 {
@@ -325,18 +406,24 @@ static void run_job(struct Gui *g, int what)
     char  head[200], dest[PATH_LEN], undo[PATH_LEN];
     LONG  rc = RETURN_FAIL;
 
-    if (g->busy) return;
+    if (g->busy || ((what == 1 || what == 2) && !g->can_repair)) return;
     if (g->selected < 0 || g->selected >= (WORD)g->vols->count) { set_status(g, GS(MSG_GUI_SELECT)); return; }
     v = &g->vols->v[g->selected];
     strncpy(dest, gad_string(g->dest_gad), sizeof(dest) - 1); dest[sizeof(dest) - 1] = '\0';
     strncpy(undo, gad_string(g->undo_gad), sizeof(undo) - 1); undo[sizeof(undo) - 1] = '\0';
 
     if ((what == 3 || what == 5) && !dest[0]) { set_status(g, GS(MSG_GUI_NEED_DEST)); ActivateGadget(g->dest_gad, g->win, NULL); return; }
-    if ((what == 2 || what == 4) && !undo[0]) { set_status(g, GS(MSG_GUI_NEED_UNDO)); ActivateGadget(g->undo_gad, g->win, NULL); return; }
+    if ((what == 2 || what == 4) && !get_undo(g, v, undo, what == 2)) return;
     if (what == 2) {
         char body[500];
-        AD_SNPRINTF(body, GS(MSG_GUI_REPAIR_BODY), v->dosname, undo);
+        if (undo[0]) AD_SNPRINTF(body, GS(MSG_GUI_REPAIR_BODY), v->dosname, undo);
+        else         AD_SNPRINTF(body, GS(MSG_N_GUI_BODY), v->dosname);
         if (ask(g, GS(MSG_APPNAME), body, GS(MSG_GUI_REPAIR_GADS)) != 1) return;
+    }
+    if ((what == 2 || what == 4) && v->is_boot) {
+        char body[500];
+        AD_SNPRINTF(body, GS(MSG_B_GUI_BODY), v->dosname);
+        if (ask(g, GS(MSG_APPNAME), body, GS(MSG_B_GUI_GADS)) != 1) return;
     }
     if (what == 4) {
         char body[400];
@@ -354,7 +441,7 @@ static void run_job(struct Gui *g, int what)
     rep.ud = g; rep.line = gui_line; rep.progress = gui_progress;
     rep.max_per_sev = 200;
     g->busy = TRUE; g->stop = FALSE; g->last_pct = 0xFFFFFFFFUL;
-    set_disabled(g, g->stop_gad, FALSE);
+    update_buttons(g);
 
     switch (what) {
     case 0: {
@@ -367,7 +454,7 @@ static void run_job(struct Gui *g, int what)
         break; }
     case 1: case 2: {
         struct RepairOpts ro;
-        ro.dry = (what == 1); ro.undo_path = undo;
+        ro.dry = (what == 1); ro.undo_path = undo; ro.no_undo = !undo[0]; ro.boot_ok = TRUE;      /* asked above */
         rc = Fs_Repair(bd, v, &ro, &rep);
         break; }
     case 3: case 5: {
@@ -378,12 +465,17 @@ static void run_job(struct Gui *g, int what)
         rc = Fs_Rescue(bd, v, dest, &so, &rep, &st);
         break; }
     case 4:
-        rc = Fs_Undo(bd, v, undo, &rep);
+        rc = Fs_Undo(bd, v, undo, TRUE, &rep);
         break;
     }
     BlockDev_Close(bd);
     g->busy = FALSE;
-    set_disabled(g, g->stop_gad, TRUE);
+    if (!rep.aborted) {
+        if (what == 0) g->can_repair = rc != RETURN_OK;
+        else if (what == 1 && rc == RETURN_FAIL) g->can_repair = FALSE;     /* the plan says: not possible */
+    }
+    if (what == 2 || what == 4) g->can_repair = FALSE;                      /* changed: check again first */
+    update_buttons(g);
     if (rep.aborted) add_line(g, GS(MSG_GUI_STOPPED));
     lines_attach(g);
     {
@@ -392,7 +484,12 @@ static void run_job(struct Gui *g, int what)
                     (unsigned long)rep.count[SEV_ERROR] + rep.count[SEV_FATAL], (unsigned long)rep.count[SEV_WARN]);
         set_status(g, rep.aborted ? GS(MSG_GUI_STOPPED) : s);
     }
-    (void)rc;
+    if (rep.reboot) {
+        ask(g, GS(MSG_APPNAME), rc == RETURN_OK ? GS(MSG_B_GUI_RESTART) :
+                                  undo[0] ? GS(MSG_B_GUI_RESTART_BAD) : GS(MSG_N_RESTART_BAD), GS(MSG_B_GUI_RESTART_GAD));
+        set_status(g, GS(MSG_B_RESTARTING));
+        Plat_Reboot();
+    }
 }
 
 static void pick_image(struct Gui *g)
@@ -432,7 +529,9 @@ static void handle_msg(struct Gui *g, ULONG iclass, UWORD code, struct Gadget *g
         break;
     case IDCMP_GADGETUP:
         switch (gad->GadgetID) {
-        case GID_LIST:    g->selected = (WORD)code; break;
+        case GID_LIST:
+            if (g->selected != (WORD)code) { g->selected = (WORD)code; g->can_repair = FALSE; update_buttons(g); }
+            break;
         case GID_CHECK:   run_job(g, 0); break;
         case GID_PLAN:    run_job(g, 1); break;
         case GID_REPAIR:  run_job(g, 2); break;
@@ -519,7 +618,7 @@ static BOOL build_window(struct Gui *g)
     ng.ng_TopEdge = y; ng.ng_Height = btn_h; ng.ng_Width = btn_w;
     for (i = 0; i < 6; i++) {
         ng.ng_LeftEdge = x0 + i * (btn_w + pad);
-        prev = button(g, prev, &ng, row1[i], id1[i], FALSE);
+        prev = g->job_gad[i] = button(g, prev, &ng, row1[i], id1[i], FALSE);
         if (!prev) return FALSE;
     }
     y += btn_h + pad;
@@ -626,6 +725,7 @@ int gui_run(void)
     g->selected = g->vols->count ? 0 : -1;
 
     if (!build_window(g)) { rc = 20; goto done; }
+    update_buttons(g);
     set_status(g, g->vols->count ? GS(MSG_GUI_SELECT) : GS(MSG_GUI_NO_PARTITIONS));
 
     while (!g->quit) {

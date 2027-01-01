@@ -15,7 +15,8 @@ directory tree, then checks host/diskrepair against it:
              hang, no wrong content reported as complete
 
 Needs: AmiPart host CLI (../AmiPart/host/amipart or AMIPART=), amifuse in
-its pipx venv (AMIFUSE_PYTHON=), the handlers (PFS3_HANDLER=, SFS_HANDLER=
+its pipx venv (AMIFUSE_PYTHON=; amifuse 0.6.0 needs amitools-amifuse
+0.8.0.post10 or older, newer ones break it), the handlers (PFS3_HANDLER=, SFS_HANDLER=
 or ~/UAE/*/L/).   Usage: fstest.py [pfs3|sfs] [--fuzz N]
 """
 import glob, hashlib, json, os, random, shutil, subprocess, sys, tempfile
@@ -26,7 +27,9 @@ AMIPART = os.environ.get('AMIPART', os.path.join(HERE, '..', '..', 'AmiPart', 'h
 PYTHON = os.environ.get('AMIFUSE_PYTHON', os.path.expanduser('~/.local/share/pipx/venvs/amifuse/bin/python'))
 def handler(env, name):
     return os.environ.get(env) or (glob.glob(os.path.expanduser('~/UAE/WB323/L/' + name)) +
-                                   glob.glob(os.path.expanduser('~/UAE/*/L/' + name)) + [None])[0]
+                                   glob.glob(os.path.expanduser('~/UAE/*/L/' + name)) +
+                                   glob.glob(os.path.expanduser('~/Amiberry/HardDrives/WB323/L/' + name)) +
+                                   glob.glob(os.path.join(HERE, '..', '..', 'AmiPart', 'support', name, name)) + [None])[0]
 KINDS = {'pfs3': ('PDS3', handler('PFS3_HANDLER', 'pfs3aio')),
          'sfs':  ('SFS0', handler('SFS_HANDLER', 'SmartFilesystem'))}
 CYL = 516096
@@ -102,7 +105,7 @@ def bridge(work, img, driver, ops):
     if not res['ok']: raise RuntimeError('handler refused: %s' % res['log'][:5])
 
 def tool(*args, timeout=300):
-    return subprocess.run([TOOL] + list(args), capture_output=True, text=True, timeout=timeout)
+    return subprocess.run([TOOL] + list(args), capture_output=True, encoding='latin-1', timeout=timeout)
 
 def tree(root):
     out = {}
@@ -280,4 +283,4 @@ def main():
     print('%d failure(s)' % fails)
     return 1 if fails else 0
 
-sys.exit(main())
+if __name__ == '__main__': sys.exit(main())

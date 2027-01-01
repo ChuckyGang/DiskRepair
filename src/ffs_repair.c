@@ -282,10 +282,7 @@ LONG FfsRepair_Run(struct BlockDev *bd, const struct VolumeInfo *vi,
         return RETURN_FAIL;
     }
     if (!opts->dry) {
-        if (vi->is_boot) { Rep_Add(rep, SEV_FATAL, GS(MSG_R_BOOT_VOLUME), vi->dosname); goto out; }
-        if (!opts->undo_path || !opts->undo_path[0]) { Rep_Add(rep, SEV_FATAL, "%s", GS(MSG_R_NEED_UNDO)); goto out; }
-        if (Plat_PathOnVolume(opts->undo_path, vi)) { Rep_Add(rep, SEV_FATAL, GS(MSG_U_SAME_VOLUME), opts->undo_path); goto out; }
-        if (!Plat_Inhibit(vi, TRUE, err, sizeof(err))) { Rep_Add(rep, SEV_FATAL, "%s", err); goto out; }
+        if (!Write_Begin(vi, opts->undo_path, opts->no_undo, opts->boot_ok, TRUE, rep)) goto out;
         inhibited = TRUE;
     }
     r.v = &v; r.rep = rep; r.dry = opts->dry;
@@ -342,7 +339,7 @@ LONG FfsRepair_Run(struct BlockDev *bd, const struct VolumeInfo *vi,
         Rep_Add(rep, SEV_INFO, GS(MSG_R_DRY_SUMMARY), (unsigned long)n);
         rc = RETURN_WARN;
     } else {
-        if (!Undo_Write(opts->undo_path, vi, v.nblocks, v.bsz, n, undo_get, &v, err, sizeof(err))) {
+        if (!opts->no_undo && !Undo_Write(opts->undo_path, vi, v.nblocks, v.bsz, n, undo_get, &v, err, sizeof(err))) {
             Rep_Add(rep, SEV_FATAL, "%s", err);
             goto out;
         }
@@ -353,13 +350,15 @@ LONG FfsRepair_Run(struct BlockDev *bd, const struct VolumeInfo *vi,
             ULONG blk;
             ffs_ovl_get(&v, i, &blk, NULL, &now);
             if (!BlockDev_WriteBlocks(bd, v.part_start + blk * v.spb, v.spb, now)) {
-                Rep_Add(rep, SEV_FATAL, GS(MSG_R_WRITE_FAILED), (unsigned long)blk, opts->undo_path);
-                rc = RETURN_FAIL;
+                if (opts->no_undo) Rep_Add(rep, SEV_FATAL, GS(MSG_N_WRITE_FAILED), (unsigned long)blk);
+                else Rep_Add(rep, SEV_FATAL, GS(MSG_R_WRITE_FAILED), (unsigned long)blk, opts->undo_path);
+                rc = RETURN_ERROR;                         /* not FAIL: that says "not changed" */
                 break;
             }
         }
         BlockDev_Update(bd);
-        if (rc == RETURN_OK) Rep_Add(rep, SEV_INFO, GS(MSG_R_DONE), (unsigned long)n, opts->undo_path);
+        if (rc == RETURN_OK && opts->no_undo) Rep_Add(rep, SEV_INFO, GS(MSG_N_DONE), (unsigned long)n);
+        else if (rc == RETURN_OK) Rep_Add(rep, SEV_INFO, GS(MSG_R_DONE), (unsigned long)n, opts->undo_path);
     }
     if (rc != RETURN_FAIL && s.crosslinked)
         Rep_Add(rep, SEV_WARN, GS(MSG_R_CROSSLINK_LEFT), (unsigned long)s.crosslinked);
@@ -368,7 +367,7 @@ out:
     if (rc == RETURN_FAIL && !rep->aborted) Rep_Add(rep, SEV_INFO, "%s", GS(MSG_R_UNTOUCHED));
     if (have_scan) FfsScan_Free(&s);
     if (r.a) FreeVec(r.a);
-    if (inhibited) Plat_Inhibit(vi, FALSE, NULL, 0);
+    if (inhibited) Write_End(vi, bd, rep);
     ffs_cleanup(&v);
     return rc;
 }

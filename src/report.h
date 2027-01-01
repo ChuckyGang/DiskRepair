@@ -27,6 +27,7 @@ struct Report {
     ULONG  shown[SEV_COUNT];
     ULONG  max_per_sev;      /* 0 = unlimited; further lines are only counted */
     BOOL   aborted;
+    BOOL   reboot;           /* the boot volume was written and stays locked: restart now */
 };
 
 void Rep_Init(struct Report *r);

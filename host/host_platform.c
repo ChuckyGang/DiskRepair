@@ -27,6 +27,11 @@ BOOL Plat_Inhibit(const struct VolumeInfo *v, BOOL on, char *err, ULONG errlen)
 BOOL Plat_PathOnVolume(const char *path, const struct VolumeInfo *v)
 { (void)path; (void)v; return FALSE; }
 
+BOOL Plat_PathInRam(const char *path) { (void)path; return FALSE; }
+BOOL Plat_OutputOnVolume(const struct VolumeInfo *v) { (void)v; return FALSE; }
+void Plat_FlushPath(const char *path) { (void)path; }
+void Plat_Reboot(void) { }
+
 static void join(char *out, size_t outlen, const char *rel)
 {
     size_t n = (size_t)snprintf(out, outlen, "%s", g_dest);

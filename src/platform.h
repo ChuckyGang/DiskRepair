@@ -19,6 +19,16 @@ BOOL Plat_Inhibit(const struct VolumeInfo *v, BOOL on, char *err, ULONG errlen);
  * volume itself. */
 BOOL Plat_PathOnVolume(const char *path, const struct VolumeInfo *v);
 
+/* Is this path in RAM: (gone after a restart)? */
+BOOL Plat_PathInRam(const char *path);
+/* Does the program's own output go to a file on volume v?  Writing to it
+ * while v is inhibited would wait forever. */
+BOOL Plat_OutputOnVolume(const struct VolumeInfo *v);
+/* Have the filing system of this path write everything to its disk. */
+void Plat_FlushPath(const char *path);
+/* Wait until other disks have settled, then restart the machine. */
+void Plat_Reboot(void);
+
 /* --- rescue destination -------------------------------------------- */
 /* rel paths use '/' between components and are relative to the
  * destination given to Out_Begin(); "" is the destination itself. */

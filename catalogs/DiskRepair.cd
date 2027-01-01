@@ -264,7 +264,7 @@ MSG_R_BOOT_VOLUME
 %s: is the boot volume. Boot from another disk to repair it in place.
 ;
 MSG_R_NEED_UNDO
-An undo file on another volume is required: UNDOFILE=<path>.
+An undo file on another volume is required: UNDOFILE=<path>. With NOUNDO instead, the repair cannot be taken back.
 ;
 MSG_R_NO_ROOT
 Without a root block this volume cannot be repaired in place.
@@ -588,3 +588,145 @@ MSG_CLI_NOT_MOUNTED_SUFFIX
 ;
 MSG_CLI_NEED_DEVICE
 UNIT needs DEVICE, as in DEVICE=scsi.device UNIT=0.\n
+;
+;
+; --- PFS3 check and repair ------------------------------------------------
+; An "anode block" is where PFS3 keeps the block lists of its files.
+; Number of the anode block, disk block, disk block of the older copy.
+MSG_P_BAD_ANODEBLOCK
+Anode block %lu (at block %lu) is damaged. An older copy is still on the disk (at block %lu).
+;
+MSG_P_BAD_ANODEBLOCK_NC
+Anode block %lu (at block %lu) is damaged, and no older copy was found.
+;
+MSG_P_BEHIND_BAD
+'%s': its block list is in a damaged anode block; the contents cannot be reached.
+;
+MSG_P_BAD_CHAIN
+'%s': its block list is broken or shared with something else.
+;
+MSG_P_BAD_RESBLOCK
+Filesystem block %lu is damaged, used twice or in the wrong place.
+;
+MSG_P_POSTPONED
+The filesystem has an unfinished operation. Mount the volume once, so that it can finish it.
+;
+MSG_P_USED_FREE
+%lu blocks of files are marked free: new files would overwrite them.
+;
+MSG_P_RES_USED_FREE
+%lu filesystem blocks in use are marked free.
+;
+MSG_P_LOSTRES
+%lu filesystem blocks are marked used but belong to nothing.
+;
+MSG_P_FREECOUNT
+The stored number of free blocks does not match the bitmap.
+;
+; %lu: ownerless blocks, after files had to be cut.
+MSG_P_LOST_KEPT
+%lu blocks without an owner stay marked as used: the missing contents may be in them. Another repair frees them.
+;
+; Number of the anode block, disk block of the copy, how many updates old it is.
+MSG_FIXP_ANODEBLOCK
+Put anode block %lu back from its older copy at block %lu (%lu updates old).
+;
+; File name, number of blocks, first block.
+MSG_FIXP_FOUND
+'%s': contents found again by their size (%lu blocks at block %lu). Please check this file.
+;
+; File name, new size, old size.
+MSG_FIXP_CUT
+Cut '%s' to %lu of %lu bytes: the rest cannot be found.
+;
+MSG_FIXP_MAPS
+Correct the block bitmaps and the free counts.
+;
+;
+; --- repair of the boot volume ---------------------------------------------
+MSG_B_NEED_CONSENT
+%s: is the boot volume. Its repair ends with a restart of the Amiga: add BOOT to allow that.
+;
+MSG_B_UNDO_IN_RAM
+%s is in RAM: and would be gone after the restart. Put the undo file on another disk, a floppy for example.
+;
+MSG_B_OUTPUT
+The output of this command goes to a file on %s: itself. Send it to the window or to another disk.
+;
+; Shown before the question for YES.  %s: device name.
+MSG_B_CLI_WARNING
+%s: is the disk this Amiga was started from. Close all other programs first:\nwhat they have not saved is lost. The disk is locked during the work, and\nafterwards the Amiga restarts by itself. Do not switch it off before that.\n
+;
+MSG_B_CLI_RESTART
+The Amiga restarts now...\n
+;
+MSG_B_GUI_BODY
+%s: is the disk this Amiga was started from.\n\nClose all other programs first: what they have\nnot saved is lost. The disk is locked during the\nwork, and afterwards the Amiga must restart.\nDo not switch it off before that.
+;
+MSG_B_GUI_GADS
+Continue|Cancel
+;
+MSG_B_GUI_RESTART
+The work on the boot disk is done.\n\nThe Amiga has to restart now.
+;
+MSG_B_GUI_RESTART_BAD
+Not all blocks could be written!\n\nThe Amiga has to restart now. Start it from\nanother disk and use Undo with your undo file.
+;
+MSG_B_GUI_RESTART_GAD
+Restart
+;
+MSG_B_RESTARTING
+Restarting...
+;
+; --- asking for the undo file ----------------------------------------------
+MSG_N_TITLE_SAVE
+Where to save the undo file?
+;
+MSG_N_TITLE_LOAD
+Select the undo file
+;
+MSG_N_WHAT
+Where can the undo file go?\n\nBefore anything on %s: is changed, the old blocks\nare saved in this file. If you are not happy with\nthe result, Undo puts them back from it.\n\nIt is a small new file. Put it on another disk than\nthe one being repaired, or repair without it.
+;
+MSG_N_WHAT_BOOT
+Where can the undo file go?\n\nBefore anything on %s: is changed, the old blocks\nare saved in this file. If you are not happy with\nthe result, Undo puts them back from it.\n\nIt is a small new file. Put it on another disk or a\nfloppy. RAM: does not work here: the Amiga restarts\nafter the repair, and the file would be gone.\n\nNo other disk? Then repair without undo file.
+;
+MSG_N_WHAT_LOAD
+Undo takes back an earlier repair of %s:\n\nFor that it needs the undo file which was\nsaved when the repair was made.
+;
+MSG_N_GADS
+Choose file...|Cancel
+;
+MSG_N_NO_NAME
+%s\nis a disk or drawer. The undo file needs\na file name as well.
+;
+MSG_N_SAME
+%s\nis on %s: itself, the disk to be worked on.\n\nThe undo file must be on another disk.
+;
+MSG_N_RAM
+%s\nis in RAM:\n\nThe Amiga restarts after this repair, and the\nundo file would be gone. Choose another disk\nor a floppy.
+;
+MSG_N_EXISTS
+%s\nexists already.\n\nIf it is the undo file of an earlier repair,\nthat repair can no longer be undone once\nit is replaced.
+;
+MSG_N_EXISTS_GADS
+Choose another...|Replace|Cancel
+;
+; Buttons when a repair asks for its undo file.
+MSG_N_GADS_SAVE
+Choose file...|Without undo file...|Cancel
+;
+MSG_N_GUI_BODY
+Repair %s: WITHOUT an undo file?\n\nBlocks are only written when the result passes\nthe check. But the repair can not be taken back,\nalso not when a write fails halfway.\n\nIf the data matters, copy it to another disk first.
+;
+MSG_N_CLI_WARNING
+REPAIR writes to %s: on %s, WITHOUT an undo file. It only does so when the\nresult passes the check, but it can not be taken back, also not when a write\nfails halfway. If the data matters, copy it to another disk first.\n
+;
+MSG_N_DONE
+Repaired: %lu blocks written. No undo file was made.
+;
+MSG_N_WRITE_FAILED
+Write error at block %lu. The repair is incomplete, and there is no undo file.
+;
+MSG_N_RESTART_BAD
+Not all blocks could be written!\n\nThe Amiga has to restart now. Start it from\nanother disk and check this one again.
